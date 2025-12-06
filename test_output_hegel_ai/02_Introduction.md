@@ -1,0 +1,5 @@
+# Introduction
+
+Immediately after Hegel’s death in 1831 there emerged two schools, known as the Young (or Left) Hegelians and the Old (or Right) Hegelians, who offered radically different readings of Hegel’s political philosophy. The Left Hegelians (such as Feuerbach, Marx, and Engels) saw in Hegel a utopian vision of freedom, community, and the triumph of the human spirit, while the Right Hegelians saw in Hegel a theocratic defence of the Prussian state, support for the status quo of absolute monarchy, and a quietistic conservatism. Since then, thinkers from across the political spectrum have viewed Hegel as an ally, while he is also taken as an enemy by others on both the left and the right.
+
+This feature of Hegel-reception is not confined to his political philosophy, but is repeated across the board. Thus, for some he is a Romantic critic of the Enlightenment and a source of anti-rationalism in modern thought, whilst for others he is an opponent of Romanticism and a defender of the authority of reason; similarly, for some he is a theological philosopher.
