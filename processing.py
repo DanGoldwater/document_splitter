@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 from docling.document_converter import DocumentConverter, PdfFormatOption
 from docling.datamodel.base_models import InputFormat
@@ -15,6 +16,109 @@ import asyncio
 from database import save_document, update_document_status, save_chapter
 
 load_dotenv()
+
+
+def generate_filename_prefix(title: str, fallback_index: int, seen_prefixes: set) -> str:
+    """
+    Generate a smart filename prefix based on the chapter title.
+
+    - Frontmatter/Preface/Acknowledgements/Introduction → A00_, A01_, A02_...
+    - Chapter N / Lecture N → C{N:02d}_
+    - Part N → P{N:02d}_
+    - Appendix (with optional number/letter) → Z01_, Z02_...
+    - Bibliography/Index/Notes/References/Further reading → Z90_, Z91_...
+    - Unknown → M{fallback_index:02d}_ (middle, sorts between A and Z)
+
+    Returns a prefix like "C03_" or "A01_"
+    """
+    title_lower = title.lower().strip()
+
+    # Frontmatter patterns (sort first with A prefix)
+    frontmatter_patterns = [
+        'frontmatter', 'front matter', 'title page', 'copyright',
+        'dedication', 'epigraph', 'table of contents', 'contents',
+        'list of figures', 'list of tables', 'preface', 'foreword',
+        'acknowledgement', 'acknowledgment', 'introduction', 'prologue'
+    ]
+
+    # Back matter patterns (sort last with Z90+ prefix)
+    backmatter_patterns = [
+        'bibliography', 'references', 'works cited', 'notes', 'endnotes',
+        'further reading', 'index', 'glossary', 'afterword', 'epilogue',
+        'about the author', 'colophon'
+    ]
+
+    # Check for chapter/lecture number pattern
+    chapter_match = re.search(r'\b(?:chapter|lecture|ch\.?)\s*(\d+)', title_lower)
+    if chapter_match:
+        num = int(chapter_match.group(1))
+        prefix = f"C{num:02d}_"
+        if prefix not in seen_prefixes:
+            seen_prefixes.add(prefix)
+            return prefix
+
+    # Check for part number pattern
+    part_match = re.search(r'\bpart\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b', title_lower)
+    if part_match:
+        num_str = part_match.group(1)
+        word_to_num = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
+                       'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10}
+        num = word_to_num.get(num_str, int(num_str) if num_str.isdigit() else 1)
+        prefix = f"P{num:02d}_"
+        if prefix not in seen_prefixes:
+            seen_prefixes.add(prefix)
+            return prefix
+
+    # Check for appendix pattern
+    appendix_match = re.search(r'\bappendix\s*([a-z]|\d+)?', title_lower)
+    if appendix_match:
+        suffix = appendix_match.group(1)
+        if suffix:
+            if suffix.isdigit():
+                num = int(suffix)
+            else:
+                num = ord(suffix) - ord('a') + 1
+        else:
+            # Find next available Z prefix for appendix
+            num = 1
+            while f"Z{num:02d}_" in seen_prefixes:
+                num += 1
+        prefix = f"Z{num:02d}_"
+        if prefix not in seen_prefixes:
+            seen_prefixes.add(prefix)
+            return prefix
+
+    # Check for frontmatter
+    for pattern in frontmatter_patterns:
+        if pattern in title_lower:
+            # Find next available A prefix
+            num = 0
+            while f"A{num:02d}_" in seen_prefixes:
+                num += 1
+            prefix = f"A{num:02d}_"
+            seen_prefixes.add(prefix)
+            return prefix
+
+    # Check for backmatter
+    for pattern in backmatter_patterns:
+        if pattern in title_lower:
+            # Use Z90+ for backmatter (after appendices)
+            num = 90
+            while f"Z{num:02d}_" in seen_prefixes:
+                num += 1
+            prefix = f"Z{num:02d}_"
+            seen_prefixes.add(prefix)
+            return prefix
+
+    # Fallback: use M (middle) prefix with fallback index
+    prefix = f"M{fallback_index:02d}_"
+    if prefix in seen_prefixes:
+        num = fallback_index
+        while f"M{num:02d}_" in seen_prefixes:
+            num += 1
+        prefix = f"M{num:02d}_"
+    seen_prefixes.add(prefix)
+    return prefix
 
 async def process_pdf(file_path: str, method: str, model: str, output_dir: str):
     """
@@ -151,28 +255,30 @@ async def _process_ai_split(file_path: Path, model: str, output_dir: Path, doc_i
     def split_pdf_sync():
         reader = pypdf.PdfReader(file_path)
         generated_files = []
-        
+        seen_prefixes = set()
+
         for i, start_page in enumerate(sorted_pages):
             end_page = sorted_pages[i+1] if i + 1 < len(sorted_pages) else total_pages
-            
+
             writer = pypdf.PdfWriter()
             for p in range(start_page, end_page):
                 if p < total_pages:
                     writer.add_page(reader.pages[p])
-            
+
             title = unique_starts[start_page]
             safe_title = "".join([c for c in title if c.isalnum() or c in (' ', '-', '_')]).strip()
             if not safe_title:
                 safe_title = f"Chapter_{i+1}"
-            filename = f"{i+1:02d}_{safe_title}.pdf"
+            prefix = generate_filename_prefix(title, i + 1, seen_prefixes)
+            filename = f"{prefix}{safe_title}.pdf"
             out_path = output_dir / filename
-            
+
             with open(out_path, "wb") as f:
                 writer.write(f)
             generated_files.append(out_path)
-            
+
             save_chapter(doc_id, title, "", start_page, out_path)
-            
+
         return generated_files
 
     loop = asyncio.get_event_loop()
@@ -290,17 +396,19 @@ def _split_markdown_to_chapters(full_md: str, output_dir: Path, doc_id: int):
         })
         
     generated_files = []
-    
+    seen_prefixes = set()
+
     for i, chap in enumerate(chapters):
         safe_title = "".join([c for c in chap["title"] if c.isalnum() or c in (' ', '-', '_')]).strip()
         if not safe_title:
             safe_title = f"Chapter_{i+1}"
-            
-        filename = f"{i+1:02d}_{safe_title}"
-        
+
+        prefix = generate_filename_prefix(chap["title"], i + 1, seen_prefixes)
+        filename = f"{prefix}{safe_title}"
+
         md_file = output_dir / f"{filename}.md"
         md_file.write_text(chap["content"])
-        
+
         html = markdown.markdown(chap["content"], extensions=['tables', 'fenced_code'])
         styled_html = f"""
         <html>
@@ -320,14 +428,14 @@ def _split_markdown_to_chapters(full_md: str, output_dir: Path, doc_id: int):
         </body>
         </html>
         """
-        
+
         pdf_file = output_dir / f"{filename}.pdf"
         HTML(string=styled_html).write_pdf(pdf_file)
         generated_files.append(pdf_file)
-        
+
         # Save to DB
         save_chapter(doc_id, chap["title"], chap["content"], 0, pdf_file) # Page 0 as placeholder for now
-    
+
     return generated_files
 
 async def _process_extract_text(file_path: Path, output_dir: Path, doc_id: int):
@@ -398,34 +506,36 @@ async def _process_split_original(file_path: Path, output_dir: Path, doc_id: int
     sorted_pages = sorted(list(split_pages))
     
     # Split the PDF using pypdf
-    # pypdf operations are fast enough to run in thread or even main loop for small docs, 
+    # pypdf operations are fast enough to run in thread or even main loop for small docs,
     # but better safe in executor
     def split_pdf_sync():
         reader = pypdf.PdfReader(file_path)
         total_pages = len(reader.pages)
         generated_files = []
-        
+        seen_prefixes = set()
+
         for i, start_page in enumerate(sorted_pages):
             end_page = sorted_pages[i+1] if i + 1 < len(sorted_pages) else total_pages + 1
-            
+
             # pypdf uses 0-indexed pages
             pypdf_start = start_page - 1
             pypdf_end = end_page - 1
-            
+
             if pypdf_start >= total_pages:
                 break
-                
+
             writer = pypdf.PdfWriter()
             for p in range(pypdf_start, min(pypdf_end, total_pages)):
                 writer.add_page(reader.pages[p])
-                
+
             title = chapter_titles.get(start_page, f"Chapter_{i+1}")
             safe_title = "".join([c for c in title if c.isalnum() or c in (' ', '-', '_')]).strip()
             if not safe_title:
                 safe_title = f"Chapter_{i+1}"
-            filename = f"{i+1:02d}_{safe_title}.pdf"
+            prefix = generate_filename_prefix(title, i + 1, seen_prefixes)
+            filename = f"{prefix}{safe_title}.pdf"
             out_path = output_dir / filename
-            
+
             with open(out_path, "wb") as f:
                 writer.write(f)
             generated_files.append(out_path)
