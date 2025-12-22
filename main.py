@@ -63,7 +63,9 @@ def get():
                 Div(
                     Label("Select AI Model:", for_="model"),
                     Select(
-                        Option("GPT-5 Mini", value="openai/gpt-5-mini", selected=True),
+                        Option("Gemini 3 Pro", value="google/gemini-3-pro-preview", selected=True),
+                        Option("Gemini 3 Flash", value="google/gemini-3-flash-preview"),
+                        Option("Gemini 2.5 Pro", value="google/gemini-2.5-pro"),
                         Option("GPT-4o Mini", value="openai/gpt-4o-mini"),
                         Option("GPT-4o", value="openai/gpt-4o"),
                         Option("Claude 3.5 Sonnet", value="anthropic/claude-3.5-sonnet"),
@@ -92,7 +94,7 @@ def get():
     )
 
 @rt('/upload')
-async def post(file: UploadFile, method: str = 'docling', model: str = 'openai/gpt-5-mini'):
+async def post(file: UploadFile, method: str = 'docling', model: str = 'google/gemini-3-pro-preview'):
     file_path = UPLOAD_DIR / file.filename
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)

@@ -156,33 +156,39 @@ async def _process_ai_split(file_path: Path, model: str, output_dir: Path, doc_i
         base_url="https://openrouter.ai/api/v1",
         api_key=os.getenv("OPENROUTER_API_KEY"),
     )
-    
+
     doc = fitz.open(file_path)
     print(f"Analyzing {file_path} with AI model {model} for splitting...")
-    
-    # We'll process in batches of 20 pages to find chapter starts
-    BATCH_SIZE = 20
+
+    # Smaller batches for better accuracy
+    BATCH_SIZE = 10
     total_pages = len(doc)
-    
-    chapter_starts = [] # List of (page_num, title)
-    
-    sem = asyncio.Semaphore(5)
-    
+
+    chapter_starts = []  # List of {'title': ..., 'pdf_page_index': ...}
+
+    sem = asyncio.Semaphore(3)  # Lower concurrency for reliability
+
     async def analyze_batch(start, end):
         async with sem:
-            print(f"Analyzing batch for split: pages {start + 1} to {end}...")
+            print(f"Analyzing batch: pages {start} to {end-1} (PDF indices)...")
             messages_content = []
-            messages_content.append({"type": "text", "text": f"Analyze these pages (PDF indices {start} to {end-1}). Identify which pages are the START of a new chapter or section. Ignore running headers."})
-            
+
+            # Build a clear list of pages for the AI
+            page_list = ", ".join([str(i) for i in range(start, end)])
+            messages_content.append({
+                "type": "text",
+                "text": f"I'm showing you {end - start} consecutive pages from a PDF. The PDF page indices are: {page_list}. Identify which pages are the FIRST page of a new chapter or major section."
+            })
+
             for page_idx in range(start, end):
                 page = doc[page_idx]
-                # Low res is enough for layout/header detection
-                pix = page.get_pixmap(matrix=fitz.Matrix(0.5, 0.5)) 
+                # Higher resolution for text clarity
+                pix = page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5))
                 img_data = pix.tobytes("png")
                 base64_image = base64.b64encode(img_data).decode('utf-8')
                 messages_content.append({
-                    "type": "text", 
-                    "text": f"PDF Page Index {page_idx}:"
+                    "type": "text",
+                    "text": f"=== PAGE {page_idx} ==="
                 })
                 messages_content.append({
                     "type": "image_url",
@@ -190,14 +196,31 @@ async def _process_ai_split(file_path: Path, model: str, output_dir: Path, doc_i
                         "url": f"data:image/png;base64,{base64_image}"
                     }
                 })
-            
+
             try:
                 response = await client.chat.completions.create(
                     model=model,
                     messages=[
                         {
                             "role": "system",
-                            "content": "You are a document structure analyzer. Identify the start page of every new chapter, preface, introduction, or appendix. \nReturn a JSON object with a key 'chapters' containing a list of objects: `{'title': 'Chapter Title', 'pdf_page_index': <integer>}`. \nIf no new chapter starts in this batch, return `{'chapters': []}`. \nBe careful: The PDF page index is the number provided in the user prompt (e.g. 'PDF Page Index 12'). Do not confuse it with the printed page number."
+                            "content": """You are a document structure analyzer. Your job is to identify pages that START a new chapter or major section.
+
+A page is a CHAPTER START if it has:
+- A prominent chapter heading like "Chapter 1", "CHAPTER ONE", "Chapter I", "1. Title", etc.
+- A major section title like "Preface", "Introduction", "Conclusion", "Appendix", "Bibliography", "Index", "Part One"
+- The page typically has extra whitespace before the title, or the title is in large/bold font
+
+A page is NOT a chapter start if:
+- It just has a "running header" (small repeated text at top of every page)
+- It continues text from the previous page
+- It has subheadings within a chapter (like "1.1 Subsection")
+
+OUTPUT FORMAT - Return valid JSON:
+{"chapters": [{"title": "Chapter 1: The Beginning", "pdf_page_index": 5}, {"title": "Chapter 2: The Middle", "pdf_page_index": 23}]}
+
+CRITICAL: The "pdf_page_index" must EXACTLY match the number shown in "=== PAGE X ===" above each image.
+
+If no chapters start in these pages, return: {"chapters": []}"""
                         },
                         {
                             "role": "user",
@@ -205,7 +228,7 @@ async def _process_ai_split(file_path: Path, model: str, output_dir: Path, doc_i
                         }
                     ],
                     response_format={"type": "json_object"},
-                    max_tokens=1000
+                    max_tokens=2000
                 )
                 content = response.choices[0].message.content
                 # Clean up markdown code blocks if present
@@ -216,10 +239,22 @@ async def _process_ai_split(file_path: Path, model: str, output_dir: Path, doc_i
                 if content.endswith("```"):
                     content = content[:-3]
                 content = content.strip()
-                
+
                 import json
                 data = json.loads(content)
-                return data.get('chapters', [])
+                chapters = data.get('chapters', [])
+
+                # Validate page indices are in range
+                valid_chapters = []
+                for ch in chapters:
+                    idx = ch.get('pdf_page_index')
+                    if idx is not None and start <= idx < end:
+                        valid_chapters.append(ch)
+                        print(f"  Found: '{ch['title']}' at page {idx}")
+                    else:
+                        print(f"  Warning: Invalid page index {idx} for '{ch.get('title', '?')}' (expected {start}-{end-1})")
+
+                return valid_chapters
             except Exception as e:
                 print(f"Error analyzing batch {start}-{end}: {e}")
                 return []
