@@ -1,0 +1,3 @@
+# Extend Gitleaks' maintained default rules without suppressing any findings.
+[extend]
+useDefault = true

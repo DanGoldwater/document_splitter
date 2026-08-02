@@ -14,6 +14,17 @@ The output is a unique sibling directory named `<source> — split` (then `(2)`,
 
 Run `uv run pytest -q tests`.
 
+## Secret scanning
+
+Gitleaks scans every push and pull request, including Git history. A pre-commit
+hook checks staged changes before each commit; install it with `just install-hooks`
+(the normal `just run` command installs it too). To scan staged changes and the
+current branch history locally, install Gitleaks with `brew install gitleaks` and
+run `just secrets`. Real credentials belong in the ignored `.env`; copy
+`.env.example` to create it. If a credential is ever committed, revoke and replace
+it first, then remove it from the affected Git history before sharing or merging
+that history.
+
 ## Notes
 
 - The server is intended for one trusted local user and must remain bound to `127.0.0.1`.
