@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Review split</title></head>
+<body><main><h1>Review split</h1><p id="status">{{ job.status }}</p>
+{% if job.sections %}<table><thead><tr><th>Title</th><th>Start</th><th>End</th><th>Source</th><th></th></tr></thead><tbody id="sections">
+{% for section in job.sections %}<tr><td><input value="{{ section.title }}"></td><td><input type="number" min="1" max="{{ job.page_count }}" value="{{ section.start_page|add:1 }}"></td><td>{{ section.end_page|add:1 }}</td><td>{{ section.source }} <label><input class="front" type="checkbox" {% if section.front_matter %}checked{% endif %}> front matter</label></td><td><button type="button" class="delete">Delete</button></td></tr>{% endfor %}
+</tbody></table>{% else %}<p>Analysis is in progress. This page refreshes automatically.</p>{% endif %}
+{% if job.sections %}<button type="button" id="add">Add section</button><button type="button" id="save">Save review edits</button><form method="post" action="{% url 'generate' job.id %}">{% csrf_token %}<button>Create split folder</button></form>{% endif %}
+<section aria-label="Page thumbnails">{% for page_number in pages %}
+<button type="button" class="thumbnail" data-page="{{ page_number }}"><img src="{% url 'thumbnail' job.id page_number %}" alt="Page {{ page_number }}"></button>{% endfor %}</section>
+{% if not job.sections and job.status != 'failed' %}<script>setInterval(async()=>{const r=await fetch("{% url 'status' job.id %}");const j=await r.json();document.querySelector('#status').textContent=j.status;if(j.status==='ready_for_review'||j.status==='failed')location.reload()},1500)</script>{% endif %}
+{% if job.sections %}<script>
+const body=document.querySelector('#sections');
+let selectedRow=body.rows[0];
+body.querySelectorAll('tr').forEach(row=>row.onclick=()=>{selectedRow=row});
+document.querySelector('#add').onclick=()=>body.insertAdjacentHTML('beforeend', `<tr><td><input value="New section"></td><td><input type="number" min="1" max="{{ job.page_count }}" value="1"></td><td>—</td><td>manual <label><input class="front" type="checkbox"> front matter</label></td><td><button type="button" class="delete">Delete</button></td></tr>`);
+body.onclick=e=>{if(e.target.className==='delete')e.target.closest('tr').remove();else if(e.target.closest('tr'))selectedRow=e.target.closest('tr')};
+document.querySelectorAll('.thumbnail').forEach(button=>button.onclick=()=>{if(selectedRow)selectedRow.cells[1].querySelector('input').value=button.dataset.page});
+document.querySelector('#save').onclick=async()=>{const sections=[...body.rows].map(row=>({title:row.cells[0].querySelector('input').value,start_page:Number(row.cells[1].querySelector('input').value)-1,source:'manual',front_matter:row.querySelector('.front').checked}));const r=await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':document.cookie.match(/csrftoken=([^;]+)/)?.[1]||''},body:JSON.stringify({sections})});if(r.ok)location.reload();else alert((await r.json()).error)};
+</script>{% endif %}
+</main></body></html>

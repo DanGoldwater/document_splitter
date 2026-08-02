@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Document Splitter</title></head>
+<body><main><h1>Document Splitter</h1><p>Split a PDF into major sections while preserving its original pages.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="{% url 'choose_pdf' %}">{% csrf_token %}<button type="submit">Choose PDF…</button></form>
+<form method="post">{% csrf_token %}<label>PDF path <input name="path" value="{{ path|default:'' }}" required></label>
+{% if preview %}<section aria-label="Selected PDF"><p><strong>{{ preview.filename }}</strong></p><p>{{ preview.parent }}</p><p>{{ preview.size_bytes }} bytes · {{ preview.page_count }} page{{ preview.page_count|pluralize }}</p></section>{% endif %}
+<label><input type="radio" name="method" value="standard" checked> Standard detection</label>
+<label><input type="radio" name="method" value="ai"> Use AI visual detection</label>
+<fieldset id="model-picker" hidden><legend>AI model</legend>{% if catalog_stale %}<p>The model list may be stale.</p>{% endif %}
+<select name="model_id"><option value="">Choose an image-capable model</option>{% for provider, models in model_groups.items %}<optgroup label="{{ provider }}">{% for model in models %}<option value="{{ model.id }}" {% if model.id == default_model %}selected{% endif %}>{{ model.name|default:model.id }} — {{ model.id }}{% if model.recommendation %} · {{ model.recommendation }}{% endif %}{% if model.context_length %} · {{ model.context_length }} context{% endif %}{% if model.pricing %} · pricing available{% endif %}</option>{% endfor %}</optgroup>{% endfor %}</select>
+{% for model in disabled_models %}{% if 'deepseek/' in model.id %}<p>{{ model.name|default:model.id }}: {{ model.disabled_reason }}</p>{% endif %}{% endfor %}</fieldset>
+<button type="submit" name="action" value="inspect">Preview PDF</button><button type="submit" name="action" value="start">Start analysis</button></form>
+<script>document.querySelectorAll('input[name="method"]').forEach(input=>input.onchange=()=>{document.querySelector('#model-picker').hidden=input.value!=='ai'||!input.checked});</script></main></body>
+</html>

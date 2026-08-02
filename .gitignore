@@ -1,4 +1,6 @@
 outputs/*
+.document-splitter-cache/
+.document-splitter/
 
 
 # Byte-compiled / optimized / DLL files

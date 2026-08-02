@@ -1,0 +1,2 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Split complete</title></head>
+<body><main><h1>Split complete</h1><p>Your files are in <code>{{ output_dir }}</code>.</p><ul>{% for file in files %}<li>{{ file }}</li>{% endfor %}</ul><form method="post" action="{% url 'reveal' job.id %}">{% csrf_token %}<button>Reveal folder</button></form></main></body></html>
